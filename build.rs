@@ -12,12 +12,15 @@ fn main() {
     } else if pkg_config_has("lame") {
         println!("cargo:rustc-cfg=openstudio_has_lame");
         emit_pkg_config_links("lame");
-    } else if let Some(lame_lib_dir) = existing_dir(&[
-        "/opt/homebrew/opt/lame/lib",
-        "/usr/local/opt/lame/lib",
-        "/usr/lib",
-        "/usr/local/lib",
-    ]) {
+    } else if let Some(lame_lib_dir) = dir_with_library(
+        &[
+            "/opt/homebrew/opt/lame/lib",
+            "/usr/local/opt/lame/lib",
+            "/usr/lib",
+            "/usr/local/lib",
+        ],
+        "mp3lame",
+    ) {
         println!("cargo:rustc-cfg=openstudio_has_lame");
         println!("cargo:rustc-link-search=native={lame_lib_dir}");
         println!("cargo:rustc-link-lib=mp3lame");
@@ -41,11 +44,19 @@ fn main() {
     }
 }
 
-fn existing_dir(candidates: &[&str]) -> Option<String> {
+/// First directory that actually holds `lib<name>` (an existing directory is
+/// not enough: `/usr/lib` exists on every Linux runner).
+fn dir_with_library(candidates: &[&str], name: &str) -> Option<String> {
     candidates
         .iter()
         .copied()
-        .find(|path| std::path::Path::new(path).is_dir())
+        .find(|dir| {
+            ["a", "so", "dylib"].iter().any(|ext| {
+                std::path::Path::new(dir)
+                    .join(format!("lib{name}.{ext}"))
+                    .is_file()
+            })
+        })
         .map(String::from)
 }
 

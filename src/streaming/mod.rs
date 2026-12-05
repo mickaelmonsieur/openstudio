@@ -1,3 +1,10 @@
+// Without LAME and libshout the Icecast pipeline is compiled out and only the
+// no-op runner remains, which leaves the shared helpers unused.
+#![cfg_attr(
+    not(all(openstudio_has_lame, openstudio_has_shout)),
+    allow(dead_code, unused_imports)
+)]
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -439,15 +446,18 @@ fn run_lame_shout(
     }
 }
 
+#[cfg(all(openstudio_has_lame, openstudio_has_shout))]
 struct EncodedPacket {
     bytes: Vec<u8>,
     frames: usize,
 }
 
+#[cfg(all(openstudio_has_lame, openstudio_has_shout))]
 struct EncoderReady {
     format: encoder::EncodedAudioFormat,
 }
 
+#[cfg(all(openstudio_has_lame, openstudio_has_shout))]
 fn run_encoder_worker(
     config: StreamingConfig,
     state: Arc<StreamingState>,
@@ -575,6 +585,7 @@ fn run_encoder_worker(
     }
 }
 
+#[cfg(all(openstudio_has_lame, openstudio_has_shout))]
 fn run_network_worker(
     config: StreamingConfig,
     encoded_rx: mpsc::Receiver<EncodedPacket>,
