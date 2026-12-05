@@ -167,6 +167,15 @@ impl App {
                 inactive_color
             },
         );
+        let xkeys_btn = icon_btn(
+            Bootstrap::KeyboardFill,
+            admin_enabled.then_some(Message::XkeysOpen),
+            if admin_enabled {
+                active_color
+            } else {
+                inactive_color
+            },
+        );
         let db_btn = icon_btn(
             Bootstrap::DatabaseFill,
             (!self.is_locked).then_some(Message::DbConfigOpen),
@@ -247,6 +256,7 @@ impl App {
                     cfg_btn,
                     audio_btn,
                     encoder_btn,
+                    xkeys_btn,
                     db_btn,
                     about_btn
                 ]
@@ -1270,6 +1280,7 @@ impl App {
                 .padding(12)
                 .style(panel_style(rgb(31, 46, 55), accent_purple()))
             }
+            Some(Dialog::Xkeys { draft, selected }) => self.xkeys_dialog(draft, *selected),
             Some(Dialog::Login {
                 login,
                 password,
@@ -1415,7 +1426,7 @@ impl App {
         .into()
     }
 
-    fn audio_processing_fieldset<'a>(
+    pub(crate) fn audio_processing_fieldset<'a>(
         &self,
         title: &'static str,
         body: Element<'a, Message>,
@@ -1439,7 +1450,7 @@ impl App {
         .into()
     }
 
-    fn dialog_button(
+    pub(crate) fn dialog_button(
         &self,
         label: &'static str,
         message: Message,

@@ -15,13 +15,15 @@ mod app_search;
 mod app_stream_encoder;
 mod app_streaming;
 mod app_time;
+mod app_xkeys;
 mod audio;
 mod db;
 mod rest;
 mod streaming;
 mod ui;
+mod xkeys;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -72,6 +74,7 @@ struct App {
     autodj_enabled: bool,
     deck_soft_stopping: bool,
     previewing_queue_id: Option<i32>,
+    search_preview_track_id: Option<i32>,
     search_tracks: Vec<db::SearchTrack>,
     search_total_rows: usize,
     search_categories: Vec<db::FilterOption>,
@@ -98,6 +101,13 @@ struct App {
     instant_loops: Vec<bool>,
     rest_rx: Arc<Mutex<Option<std::sync::mpsc::Receiver<rest::RestCommand>>>>,
     rest_shutdown_tx: Option<std::sync::mpsc::Sender<()>>,
+    xkeys_rx: Arc<Mutex<Option<std::sync::mpsc::Receiver<xkeys::XkeysEvent>>>>,
+    xkeys_tx: std::sync::mpsc::Sender<xkeys::XkeysCommand>,
+    xkeys_connected: bool,
+    xkeys_program_switch: bool,
+    xkeys_pressed: BTreeSet<u8>,
+    xkeys_leds: Option<(bool, bool)>,
+    xkeys_repeat: Option<app_xkeys::XkeysRepeat>,
     streaming_handle: Option<streaming::StreamingHandle>,
     station_name: String,
     app_config: db::AppConfig,
@@ -125,6 +135,7 @@ impl Default for App {
         let mut timezone_options = Vec::new();
         let (rest_tx, rest_rx) = std::sync::mpsc::channel();
         let rest_shutdown_tx = rest::start_server(rest_tx);
+        let (xkeys_rx, xkeys_tx) = xkeys::start();
 
         let (db, status) = match db::Database::connect_from_file(&db_config_path()) {
             Ok(db) => {
@@ -209,6 +220,7 @@ impl Default for App {
             autodj_enabled: app_config.auto_mix_on_start,
             deck_soft_stopping: false,
             previewing_queue_id: None,
+            search_preview_track_id: None,
             search_tracks,
             search_total_rows,
             search_categories,
@@ -235,6 +247,13 @@ impl Default for App {
             instant_loops: vec![false; 10],
             rest_rx: Arc::new(Mutex::new(Some(rest_rx))),
             rest_shutdown_tx: Some(rest_shutdown_tx),
+            xkeys_rx: Arc::new(Mutex::new(Some(xkeys_rx))),
+            xkeys_tx,
+            xkeys_connected: false,
+            xkeys_program_switch: false,
+            xkeys_pressed: BTreeSet::new(),
+            xkeys_leds: None,
+            xkeys_repeat: None,
             streaming_handle: None,
             station_name,
             is_locked: app_config.start_locked,
@@ -436,6 +455,10 @@ enum Dialog {
         reconnect_seconds: String,
         error: Option<String>,
     },
+    Xkeys {
+        draft: xkeys::XkeysConfig,
+        selected: Option<u8>,
+    },
     Login {
         login: String,
         password: String,
@@ -491,6 +514,9 @@ enum Message {
     WindowClosed(window::Id),
     Stop,
     TogglePlay,
+    DeckPlay,
+    DeckPause,
+    LockInterface,
     Restart,
     PollDone,
     Seek(i64),
@@ -503,6 +529,7 @@ enum Message {
     SubcategorySelected(db::FilterOption),
     GenreSelected(db::FilterOption),
     SearchRowSelected(i32),
+    SearchSelectStep(i32),
     SearchFirstPage,
     SearchPreviousPage,
     SearchNextPage,
@@ -534,12 +561,23 @@ enum Message {
     InstantNextPage,
     ToggleAutoDj,
     Rest(rest::RestCommand),
+    Xkeys(xkeys::XkeysEvent),
+    XkeysRepeatTick,
+    XkeysOpen,
+    XkeysSelectKey(u8),
+    XkeysAssign(xkeys::XkeysAction),
+    XkeysLedChanged(xkeys::XkeysLed, xkeys::XkeysLedSource),
+    XkeysSave,
     QueuePreviewToggle(i32),
     QueueMoveUp,
     QueueMoveTop,
     QueueMoveDown,
     QueueMoveBottom,
     QueueRowSelected(usize),
+    QueueSelectStep(i32),
+    QueuePreviewSelected,
+    QueuePlaySelected,
+    PreviewStop,
     QueuePlayNow(usize),
     QueueInsertTrack,
     QueueReplaceTrack,
@@ -610,18 +648,44 @@ enum Message {
 
 impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle_message(message);
+        self.sync_xkeys_leds();
+        task
+    }
+
+    fn handle_message(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::NoOp => Task::none(),
             Message::Rest(command) => {
                 self.handle_rest_command(command);
                 Task::none()
             }
+            Message::Xkeys(event) => self.handle_xkeys_event(event),
+            Message::XkeysRepeatTick => self.xkeys_repeat_tick(),
+            Message::XkeysOpen => {
+                self.open_xkeys_dialog();
+                Task::none()
+            }
+            Message::XkeysSelectKey(key) => {
+                self.select_xkeys_key(key);
+                Task::none()
+            }
+            Message::XkeysAssign(action) => {
+                self.assign_xkeys_action(action);
+                Task::none()
+            }
+            Message::XkeysLedChanged(led, source) => {
+                self.set_xkeys_led_source(led, source);
+                Task::none()
+            }
+            Message::XkeysSave => self.save_xkeys_dialog(),
             Message::WindowClosed(window_id) => {
                 let closed = self.windows.remove(&window_id);
                 match closed {
                     Some(WindowKind::Main) => {
                         self.stop_streaming_encoder();
                         self.shutdown_rest_server();
+                        self.shutdown_xkeys();
                         self.stop_queue_players();
                         iced::exit()
                     }
@@ -719,6 +783,8 @@ impl App {
                         );
                         self.audio
                             .handle(PREVIEW_PLAYER_ID, audio::PlayerCommand::Play);
+                        self.search_preview_track_id = Some(id);
+                        self.previewing_queue_id = None;
                     }
                 }
                 Task::none()
@@ -767,6 +833,7 @@ impl App {
                 self.selected_search_track_id = Some(track_id);
                 Task::none()
             }
+            Message::SearchSelectStep(step) => self.step_search_selection(step),
             Message::SearchFirstPage => {
                 self.search_page_start = 0;
                 self.reload_search_tracks_from_db();
@@ -913,6 +980,7 @@ impl App {
                         );
                         self.audio
                             .handle(PREVIEW_PLAYER_ID, audio::PlayerCommand::Play);
+                        self.search_preview_track_id = None;
                     }
                 }
                 Task::none()
@@ -1018,6 +1086,7 @@ impl App {
                         self.audio
                             .handle(PREVIEW_PLAYER_ID, audio::PlayerCommand::Play);
                         self.previewing_queue_id = Some(queue_id);
+                        self.search_preview_track_id = None;
                     }
                 }
                 Task::none()
@@ -1072,6 +1141,24 @@ impl App {
 
             Message::QueueRowSelected(index) => {
                 self.selected_queue_index = Some(index);
+                Task::none()
+            }
+
+            Message::QueueSelectStep(step) => self.step_queue_selection(step),
+            Message::QueuePreviewSelected => match self.selected_queue_entry_id() {
+                Some(queue_id) => self.handle_message(Message::QueuePreviewToggle(queue_id)),
+                None => Task::none(),
+            },
+            Message::QueuePlaySelected => {
+                if let Some(index) = self.selected_queue_index {
+                    self.play_queue_entry_now(index);
+                }
+                Task::none()
+            }
+            Message::PreviewStop => {
+                self.stop_preview();
+                self.previewing_queue_id = None;
+                self.search_preview_track_id = None;
                 Task::none()
             }
 
@@ -2017,6 +2104,7 @@ impl App {
                 if let Some(Dialog::ConfirmClose { window_id }) = self.dialog {
                     self.stop_streaming_encoder();
                     self.shutdown_rest_server();
+                    self.shutdown_xkeys();
                     return window::close(window_id);
                 }
                 Task::none()
@@ -2032,11 +2120,21 @@ impl App {
                     });
                     return iced::widget::text_input::focus(login_input_id());
                 } else {
-                    self.current_user_login = String::from("user");
-                    self.current_user_role = 0;
-                    self.login_pending = None;
-                    self.is_locked = true;
+                    self.lock_interface();
                 }
+                Task::none()
+            }
+
+            Message::LockInterface => {
+                self.lock_interface();
+                Task::none()
+            }
+            Message::DeckPlay => {
+                self.deck_play();
+                Task::none()
+            }
+            Message::DeckPause => {
+                self.deck_pause();
                 Task::none()
             }
 
@@ -2165,6 +2263,8 @@ impl App {
         }
 
         subscriptions.push(self.rest_command_subscription());
+        subscriptions.push(self.xkeys_subscription());
+        subscriptions.push(self.xkeys_repeat_subscription());
 
         Subscription::batch(subscriptions)
     }

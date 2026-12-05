@@ -32,7 +32,10 @@ impl App {
             ));
         }
 
-        let conductor = scrollable(rows).width(Length::Fill).height(Length::Fill);
+        let conductor = scrollable(rows)
+            .id(crate::app_queue::queue_list_scroll_id())
+            .width(Length::Fill)
+            .height(Length::Fill);
 
         let autodj_label = if self.autodj_enabled {
             "AUTO MIX"

@@ -111,6 +111,7 @@ impl App {
             | Some(Dialog::EditConfig { .. })
             | Some(Dialog::AudioProcessing { .. })
             | Some(Dialog::StreamEncoder { .. })
+            | Some(Dialog::Xkeys { .. })
             | Some(Dialog::Login { .. })
             | Some(Dialog::ConfirmClose { .. }) => self.active_instant_page_name(),
         };

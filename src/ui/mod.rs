@@ -6,3 +6,4 @@ pub mod picker;
 pub mod queue;
 pub mod search;
 pub mod styles;
+pub mod xkeys;

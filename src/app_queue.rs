@@ -566,6 +566,7 @@ impl App {
         self.audio
             .handle(PREVIEW_PLAYER_ID, audio::PlayerCommand::Play);
         self.previewing_queue_id = Some(queue_id);
+        self.search_preview_track_id = None;
         true
     }
 
@@ -679,5 +680,77 @@ impl App {
             }
             Err(e) => self.status = format!("Queue entry delete failed: {e}"),
         }
+    }
+}
+
+pub(crate) fn queue_list_scroll_id() -> iced::widget::scrollable::Id {
+    iced::widget::scrollable::Id::new("queue-list")
+}
+
+impl App {
+    pub(crate) fn selected_queue_entry_id(&self) -> Option<i32> {
+        self.selected_queue_index
+            .and_then(|index| self.queue_entries.get(index))
+            .map(|entry| entry.id)
+    }
+
+    /// Moves the queue selection by one row (`step` < 0: up) and keeps the
+    /// selected row visible.
+    pub(crate) fn step_queue_selection(&mut self, step: i32) -> iced::Task<crate::Message> {
+        use iced::widget::scrollable;
+
+        let len = self.queue_entries.len();
+        if len == 0 {
+            self.selected_queue_index = None;
+            return iced::Task::none();
+        }
+        let index = match self.selected_queue_index.filter(|&index| index < len) {
+            // First press, up or down: start from the first row.
+            None => 0,
+            Some(index) if step > 0 => (index + 1).min(len - 1),
+            Some(index) => index.saturating_sub(1),
+        };
+        self.selected_queue_index = Some(index);
+
+        let last = (len - 1).max(1);
+        scrollable::snap_to(
+            queue_list_scroll_id(),
+            scrollable::RelativeOffset {
+                x: 0.0,
+                y: index as f32 / last as f32,
+            },
+        )
+    }
+}
+
+impl App {
+    /// Starts or resumes the deck; never pauses (unlike `TogglePlay`).
+    pub(crate) fn deck_play(&mut self) {
+        if self.any_queue_active() {
+            for player_id in QUEUE_PLAYER_IDS {
+                if self.audio.player(player_id).is_active() {
+                    self.audio.handle(player_id, audio::PlayerCommand::Resume);
+                }
+            }
+        } else {
+            self.load_next_from_queue(self.current_queue_player_id);
+        }
+    }
+
+    /// Pauses the deck; never resumes.
+    pub(crate) fn deck_pause(&mut self) {
+        for player_id in QUEUE_PLAYER_IDS {
+            if self.audio.player(player_id).is_active() {
+                self.audio.handle(player_id, audio::PlayerCommand::Pause);
+            }
+        }
+    }
+
+    /// Locks the interface and logs out. Unlocking always needs a login.
+    pub(crate) fn lock_interface(&mut self) {
+        self.current_user_login = String::from("user");
+        self.current_user_role = 0;
+        self.login_pending = None;
+        self.is_locked = true;
     }
 }

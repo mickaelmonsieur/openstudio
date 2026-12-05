@@ -45,6 +45,7 @@ pub struct AppConfig {
     pub encoder_password: String,
     pub encoder_mountpoint: String,
     pub encoder_reconnect_seconds: i32,
+    pub xkeys: crate::xkeys::XkeysConfig,
 }
 
 impl Default for AppConfig {
@@ -84,6 +85,7 @@ impl Default for AppConfig {
             encoder_password: String::new(),
             encoder_mountpoint: String::from("/live"),
             encoder_reconnect_seconds: 10,
+            xkeys: crate::xkeys::XkeysConfig::default(),
         }
     }
 }
@@ -284,6 +286,9 @@ impl Database {
 
             ALTER TABLE configurations
             ADD COLUMN IF NOT EXISTS encoder_reconnect_seconds INTEGER NOT NULL DEFAULT 10;
+
+            ALTER TABLE configurations
+            ADD COLUMN IF NOT EXISTS xkeys_config TEXT NOT NULL DEFAULT '{}';
 
             CREATE TABLE IF NOT EXISTS automix_log (
                 id        INTEGER     GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -784,6 +789,11 @@ impl Database {
             encoder_reconnect_seconds: row
                 .try_get("encoder_reconnect_seconds")
                 .unwrap_or(default_cfg.encoder_reconnect_seconds),
+            xkeys: row
+                .try_get::<_, String>("xkeys_config")
+                .ok()
+                .and_then(|json| serde_json::from_str(&json).ok())
+                .unwrap_or(default_cfg.xkeys),
         })
     }
 
@@ -806,6 +816,7 @@ impl Database {
         let mut client = self.client.lock().map_err(|_| DbError::LockPoisoned)?;
         let audio_eq_gains = serde_json::to_string(&cfg.audio_eq_gains)
             .unwrap_or_else(|_| String::from("[0,0,0,0,0,0,0,0,0,0]"));
+        let xkeys_config = serde_json::to_string(&cfg.xkeys).unwrap_or_else(|_| String::from("{}"));
         client.execute(
             "
             UPDATE configurations
@@ -842,7 +853,8 @@ impl Database {
                 encoder_server_port = $31,
                 encoder_password = $32,
                 encoder_mountpoint = $33,
-                encoder_reconnect_seconds = $34
+                encoder_reconnect_seconds = $34,
+                xkeys_config = $35
             ",
             &[
                 &cfg.auto_mix_on_start,
@@ -879,6 +891,7 @@ impl Database {
                 &cfg.encoder_password,
                 &cfg.encoder_mountpoint,
                 &cfg.encoder_reconnect_seconds,
+                &xkeys_config,
             ],
         )?;
         Ok(())

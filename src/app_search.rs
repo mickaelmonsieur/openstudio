@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use iced::window;
 
 use crate::{
-    app_constants::SEARCH_PAGE_SIZE, app_helpers::page_start_for_total, db, App, LoadedTrack,
-    TrackPickerState, WindowKind,
+    app_constants::{PREVIEW_PLAYER_ID, SEARCH_PAGE_SIZE},
+    app_helpers::page_start_for_total,
+    db, App, InstantView, LoadedTrack, Message, TrackPickerState, WindowKind,
 };
 
 impl App {
@@ -193,5 +194,78 @@ impl App {
 
     pub(crate) fn last_picker_page_start(&self, picker: &TrackPickerState) -> usize {
         page_start_for_total(picker.total_rows)
+    }
+}
+
+pub(crate) fn search_results_scroll_id() -> iced::widget::scrollable::Id {
+    iced::widget::scrollable::Id::new("search-results")
+}
+
+impl App {
+    /// Moves the search selection by one row (`step` < 0: up), crossing
+    /// page boundaries, and keeps the selected row visible.
+    pub(crate) fn step_search_selection(&mut self, step: i32) -> iced::Task<Message> {
+        use iced::widget::scrollable;
+
+        if self.instant_view != InstantView::Search {
+            self.instant_view = InstantView::Search;
+            self.reload_search_tracks_from_db();
+        }
+        if self.search_tracks.is_empty() {
+            return iced::Task::none();
+        }
+
+        let current = self
+            .selected_search_track_id
+            .and_then(|id| self.search_tracks.iter().position(|track| track.id == id));
+        let index = match current {
+            // First press, up or down: start from the first row.
+            None => 0,
+            Some(index) if step > 0 && index + 1 >= self.search_tracks.len() => {
+                let last_start = self.last_search_page_start();
+                if self.search_page_start >= last_start {
+                    index
+                } else {
+                    self.search_page_start =
+                        (self.search_page_start + SEARCH_PAGE_SIZE).min(last_start);
+                    self.reload_search_tracks_from_db();
+                    0
+                }
+            }
+            Some(0) if step < 0 => {
+                if self.search_page_start == 0 {
+                    0
+                } else {
+                    self.search_page_start =
+                        self.search_page_start.saturating_sub(SEARCH_PAGE_SIZE);
+                    self.reload_search_tracks_from_db();
+                    self.search_tracks.len().saturating_sub(1)
+                }
+            }
+            Some(index) if step > 0 => index + 1,
+            Some(index) => index - 1,
+        };
+
+        let Some(track) = self.search_tracks.get(index) else {
+            return iced::Task::none();
+        };
+        self.selected_search_track_id = Some(track.id);
+
+        let last = self.search_tracks.len().saturating_sub(1).max(1);
+        scrollable::snap_to(
+            search_results_scroll_id(),
+            scrollable::RelativeOffset {
+                x: 0.0,
+                y: index as f32 / last as f32,
+            },
+        )
+    }
+}
+
+impl App {
+    /// Track of the search panel currently loaded in the preview player.
+    pub(crate) fn search_previewing_track_id(&self) -> Option<i32> {
+        self.search_preview_track_id
+            .filter(|_| self.audio.player(PREVIEW_PLAYER_ID).is_active())
     }
 }

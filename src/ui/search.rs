@@ -69,7 +69,10 @@ impl App {
             ));
         }
 
-        let table = scrollable(rows).width(Length::Fill).height(Length::Fill);
+        let table = scrollable(rows)
+            .id(crate::app_search::search_results_scroll_id())
+            .width(Length::Fill)
+            .height(Length::Fill);
         let navigation = self.search_navigation_bar(visible_end, total_rows);
 
         column![search_bar, filters, table, navigation]
@@ -151,7 +154,11 @@ impl App {
                     .size(15)
                     .into(),
                 Message::SearchPreviewPlay,
-                rgb(62, 83, 97)
+                if self.search_previewing_track_id().is_some() {
+                    rgb(32, 128, 178)
+                } else {
+                    rgb(62, 83, 97)
+                }
             ),
             self.search_nav_button(
                 text(Bootstrap::FastForwardFill.to_string())
@@ -227,6 +234,7 @@ impl App {
         track_id: i32,
     ) -> Element<'_, Message> {
         let selected = self.selected_search_track_id == Some(track_id);
+        let previewing = !header && self.search_previewing_track_id() == Some(track_id);
         let bg = if header {
             rgb(24, 132, 211)
         } else if selected {
@@ -269,12 +277,20 @@ impl App {
                     })),
                     text_color: Color::WHITE,
                     border: Border {
-                        color: if selected {
+                        color: if previewing {
+                            rgb(52, 195, 255)
+                        } else if selected {
                             rgb(125, 173, 236)
                         } else {
                             Color::TRANSPARENT
                         },
-                        width: if selected { 1.0 } else { 0.0 },
+                        width: if previewing {
+                            2.0
+                        } else if selected {
+                            1.0
+                        } else {
+                            0.0
+                        },
                         radius: 0.0.into(),
                     },
                     ..Default::default()

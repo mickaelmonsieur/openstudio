@@ -21,23 +21,11 @@ impl App {
                 )
             }
             RestCommand::DeckPlay(reply) => {
-                if self.any_queue_active() {
-                    for player_id in QUEUE_PLAYER_IDS {
-                        if self.audio.player(player_id).is_active() {
-                            self.audio.handle(player_id, audio::PlayerCommand::Resume);
-                        }
-                    }
-                } else {
-                    self.load_next_from_queue(self.current_queue_player_id);
-                }
+                self.deck_play();
                 (reply, rest::RestReply::ok("Deck play", self.rest_status()))
             }
             RestCommand::DeckPause(reply) => {
-                for player_id in QUEUE_PLAYER_IDS {
-                    if self.audio.player(player_id).is_active() {
-                        self.audio.handle(player_id, audio::PlayerCommand::Pause);
-                    }
-                }
+                self.deck_pause();
                 (reply, rest::RestReply::ok("Deck pause", self.rest_status()))
             }
             RestCommand::DeckPlayPause(reply) => {
