@@ -24,6 +24,12 @@ The Rust player exposes playback-control endpoints on `0.0.0.0:7080`.
 See [docs/rest-api.md](docs/rest-api.md) for the route reference.
 The Bruno test collection is available in [bruno/openstudio-player-rest](bruno/openstudio-player-rest).
 
+## X-keys Control Surface
+
+The player can be driven from an X-keys Professional SE keypad, with each key
+assigned to a main-interface action from an admin dialog.
+See [docs/xkeys.md](docs/xkeys.md).
+
 ## Platform Support
 
 OpenStudio is developed primarily for macOS on Apple Silicon. macOS Intel builds are provided for legacy machines while the platform remains practical to support.
