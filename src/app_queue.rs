@@ -14,12 +14,29 @@ impl App {
 
         match db.queue_entries(&self.app_config.timezone) {
             Ok(entries) => {
+                let selected_id = self.selected_queue_entry_id();
+                let selected_index = self.selected_queue_index;
                 self.queue_entries = entries;
-                self.selected_queue_index = None;
+                self.selected_queue_index = self.reselect_queue_entry(selected_id, selected_index);
                 self.clear_preloaded_queue_status();
             }
             Err(error) => self.status = format!("Queue reload failed: {error}"),
         }
+    }
+
+    /// Keeps a selection across a reload: the same entry when it is still
+    /// queued, otherwise the row now at the same position (clamped to the
+    /// last row). No selection before stays no selection.
+    fn reselect_queue_entry(
+        &self,
+        selected_id: Option<i32>,
+        selected_index: Option<usize>,
+    ) -> Option<usize> {
+        let index = selected_index?;
+        let last = self.queue_entries.len().checked_sub(1)?;
+        selected_id
+            .and_then(|id| self.queue_entries.iter().position(|entry| entry.id == id))
+            .or(Some(index.min(last)))
     }
 
     pub(crate) fn refill_queue_if_needed(&mut self) {
